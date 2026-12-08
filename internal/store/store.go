@@ -97,8 +97,17 @@ var migrations = []string{
 // migrate applies the pending steps one transaction at a time. Each step reads
 // the version again under the write lock (transactions are immediate), so when
 // several processes open an older database at once, a step one of them has just
-// applied is skipped by the others instead of failing.
+// applied is skipped by the others instead of failing. An up-to-date database,
+// the usual case, is recognised by a plain read without waiting for the write
+// lock, so a hook is never held up behind another writer.
 func migrate(db *sql.DB) error {
+	var version int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return fmt.Errorf("read schema version: %w", err)
+	}
+	if version >= len(migrations) {
+		return nil
+	}
 	for {
 		done, err := migrateStep(db)
 		if err != nil || done {
