@@ -163,17 +163,33 @@ const ownSessions = `SELECT ? UNION SELECT o.id FROM sessions o JOIN sessions me
 	WHERE me.claude_pid > 0 AND o.claude_pid = me.claude_pid
 	AND (o.claude_started = me.claude_started OR o.claude_started = 0 OR me.claude_started = 0) AND o.id != ?`
 
-// Backfill gives a newly registered session the project's recent broadcast
-// notices that it would otherwise have missed, and every active rule regardless
-// of age. A notice addressed to named sessions never reaches anyone else, and an
-// info notice whose audience is unknown (sent before audiences were stored) is
-// skipped. Lift notices are skipped too: a session that never saw a rule needs
-// no news of its end.
+// Backfill gives a session the project's recent broadcast notices that it
+// would otherwise have missed, and every active rule regardless of age. Register
+// runs it for every new session, in the same transaction. A notice addressed to
+// named sessions never reaches anyone else, and an info notice whose audience is
+// unknown (sent before audiences were stored) is skipped. A rule is backfilled
+// whatever its audience column says: rules cannot be addressed, and one written
+// by an older binary still running after an upgrade has no audience. Lift
+// notices are skipped too: a session that never saw a rule needs no news of its
+// end.
 func (s *Store) Backfill(sessionID, project string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := s.backfill(tx, sessionID, project); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) backfill(tx *sql.Tx, sessionID, project string) error {
 	now := s.unix()
-	_, err := s.db.Exec(`INSERT OR IGNORE INTO deliveries (notice_id, to_session)
-		SELECT id, ? FROM notices n WHERE project = ? AND audience = 'all' AND from_session NOT IN (`+ownSessions+`)
-		AND ((kind = 'info' AND lifts IS NULL AND created_at >= ?) OR (kind = 'rule' AND `+activeRule+`))`,
+	_, err := tx.Exec(`INSERT OR IGNORE INTO deliveries (notice_id, to_session)
+		SELECT id, ? FROM notices n WHERE project = ? AND from_session NOT IN (`+ownSessions+`)
+		AND ((kind = 'info' AND audience = 'all' AND lifts IS NULL AND created_at >= ?)
+			OR (kind = 'rule' AND `+activeRule+`))`,
 		sessionID, project, sessionID, sessionID, sessionID, now-int64(BackfillWindow.Seconds()), now)
 	if err != nil {
 		return fmt.Errorf("backfill notices: %w", err)

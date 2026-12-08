@@ -132,3 +132,33 @@ func TestLegacyNoticesAfterMigration(t *testing.T) {
 		t.Fatalf("backfilled %q, want only the legacy rule", got)
 	}
 }
+
+// Register backfills a new session in the same transaction, so a reader can
+// never see the session without its backfilled deliveries.
+func TestRegisterBackfillsNewSession(t *testing.T) {
+	s := newStore(t)
+	coord := register(t, s, "coord", "proj-a")
+	if _, _, err := s.Send(NewNotice{From: coord, Origin: OriginAgent, Body: "earlier"}); err != nil {
+		t.Fatal(err)
+	}
+	register(t, s, "late", "proj-a") // no explicit Backfill call
+	got, err := s.Deliveries("late", 0, 10)
+	if err != nil || bodies(got) != "earlier" {
+		t.Fatalf("deliveries right after Register = %s, %v", bodies(got), err)
+	}
+}
+
+// A rule written by an older binary still running after the upgrade (its MCP
+// server lives as long as its session) has no audience; rules are project-wide
+// whatever the column says, so it is still backfilled.
+func TestBackfillRuleWithoutAudience(t *testing.T) {
+	s := newStore(t)
+	coord := register(t, s, "coord", "proj-a")
+	id := sendRule(t, s, coord, "old writer rule", 0)
+	if _, err := s.db.Exec(`UPDATE notices SET audience = NULL WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := backfilled(t, s, "late", "proj-a"); len(got) != 1 || got[0] != "old writer rule" {
+		t.Fatalf("backfilled %q, want the rule", got)
+	}
+}

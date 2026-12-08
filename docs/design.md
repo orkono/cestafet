@@ -194,7 +194,8 @@ A notice is marked delivered once injected; the session acknowledges with
 
 Each notice stores its audience: `all` (a broadcast to every other session of
 the project) or `to` (only the session ids named in `notify`). A session that
-registers later is *backfilled*: it receives the broadcast info notices of the
+registers later is *backfilled* in the same transaction as its registration, so
+no reader sees it without them: it receives the broadcast info notices of the
 last 24 hours and every active broadcast rule, whatever its age. An addressed
 notice never reaches a session it did not name. Info notices stored before the
 audience column existed (0.3.x and earlier) have an unknown audience and are
@@ -229,9 +230,12 @@ a launcher clears it for a child with `env -u CESTAFET_DISABLED` or
 `cestafet deliveries (--session <id> | --coordinator <project>) [--after <id>]
 [--limit <n>] [--json]` lists one session's deliveries in ascending notice id:
 delivered, pending and acknowledged. It changes no delivery or ack state.
-`next_after` in the output is the cursor for the next read. `--coordinator`
-resolves the project's current coordinator, whose id changes on `/clear` or a
-restart.
+`next_after` in the output is the cursor for the next read of the same
+session. `--coordinator` resolves the project's current coordinator, whose id
+changes on `/clear` or a restart. A cursor does not carry over to a new id: the
+new session is backfilled with notices whose ids can be lower, so a reader that
+sees a new `session` reads it from the start and skips ids it already
+handled.
 
 To verify during implementation: exact `additionalContext` support for each
 hook event in the current Claude Code release, and the optional MCP channel

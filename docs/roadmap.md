@@ -20,7 +20,10 @@ Task breakdown: [plan.md](plan.md) · v0.2 design: [v0.2-design.md](v0.2-design.
   start later. Only broadcast info notices (24 h window) and active broadcast rules are.
   **Upgrade note:** info notices stored by 0.3.x have no recorded audience and are no longer
   backfilled. Active rules from 0.3.x still reach new sessions. The schema migration runs on the
-  first open and needs no action.
+  first open and needs no action. Restart sessions that were open during the upgrade, so their
+  MCP servers run the new binary.
+- A new session is registered and backfilled in one transaction, so a reader never sees it
+  without its earlier notices.
 - `notify` refuses a standing rule (or `expires_in` / `guard`) with `to`: rules are project-wide.
 - `CESTAFET_DISABLED=1` (or `true`) keeps a helper session (e.g. a `claude -p` reviewer) out of
   cestafet: no registration, no deliveries, no injected text; MCP tools say it is disabled.

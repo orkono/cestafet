@@ -143,7 +143,7 @@ func StartedMillis(p identity.Proc) int64 {
 }
 
 // Register records or refreshes a session from its id, cwd and owning claude pid.
-// A new session receives the project's recent notices.
+// A new session receives the project's recent notices (store.Register backfills it).
 func (a *App) Register(sessionID, cwd string, claude identity.Proc) (store.Session, bool, error) {
 	loc, project, err := a.Locate(cwd)
 	if err != nil {
@@ -156,11 +156,6 @@ func (a *App) Register(sessionID, cwd string, claude identity.Proc) (store.Sessi
 	})
 	if err != nil {
 		return store.Session{}, false, err
-	}
-	if isNew {
-		if err := a.Store.Backfill(sessionID, project); err != nil {
-			return store.Session{}, false, err
-		}
 	}
 	sess, err := a.Store.Get(sessionID)
 	return sess, isNew, err

@@ -207,9 +207,13 @@ it prints:
 ```
 
 `user_request`, `lifts`, `expires_at`, `delivered_at` and `acked_at` appear only when set. Pass
-`next_after` as `--after` on the next read. `--coordinator` resolves the project's current
-coordinator. Its session id changes after `/clear` or a restart; notice ids do not, so the cursor
-keeps working, but notices addressed to the old id are listed only under `--session <old id>`.
+`next_after` as `--after` on the next read of the same session.
+
+`--coordinator` resolves the project's current coordinator, whose session id changes after
+`/clear` or a restart. A cursor belongs to one session id. When `session` in the output differs
+from the previous read, read the new session again without `--after` and skip the notice ids
+already handled: a new session starts with earlier broadcasts and active rules, whose ids can be
+below the old cursor. Notices addressed to the old id are listed only under `--session <old id>`.
 An unknown session, or a project with no coordinator, exits with status 1 and a message.
 
 ## Status

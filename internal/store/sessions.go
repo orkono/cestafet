@@ -69,10 +69,24 @@ func (s *Store) effectiveStatus(sess Session) Session {
 
 // Register inserts a session or refreshes it. Summary and role survive a
 // re-registration (resume, /clear) of the same session id. It reports whether
-// the session is new.
+// the session is new. A new session is backfilled (see Backfill) in the same
+// transaction, so no reader sees it without its earlier notices.
 func (s *Store) Register(in Session) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	isNew, err := s.register(tx, in)
+	if err != nil {
+		return false, err
+	}
+	return isNew, tx.Commit()
+}
+
+func (s *Store) register(tx *sql.Tx, in Session) (bool, error) {
 	now := s.unix()
-	res, err := s.db.Exec(`
+	res, err := tx.Exec(`
 		INSERT INTO sessions (`+sessionCols+`)
 		VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING`,
@@ -82,9 +96,12 @@ func (s *Store) Register(in Session) (bool, error) {
 		return false, fmt.Errorf("insert session: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 1 {
-		return true, s.supersede(in.ID, in.ClaudePID, in.ClaudeStarted)
+		if err := supersede(tx, in.ID, in.ClaudePID, in.ClaudeStarted); err != nil {
+			return false, err
+		}
+		return true, s.backfill(tx, in.ID, in.Project)
 	}
-	_, err = s.db.Exec(`
+	_, err = tx.Exec(`
 		UPDATE sessions SET claude_pid = ?, claude_started = ?, profile = ?, project = ?, repo = ?, cwd = ?,
 			branch = ?, status = ?, last_seen = ?
 		WHERE id = ?`,
@@ -101,22 +118,22 @@ func (s *Store) Register(in Session) (bool, error) {
 // new id only when it belonged to the same process (same creation time where
 // known). A claude process runs one session at a time; a session of an earlier
 // process that died and whose pid was reused is retired without its role.
-func (s *Store) supersede(newID string, pid int, started int64) error {
+func supersede(tx *sql.Tx, newID string, pid int, started int64) error {
 	if pid <= 0 {
 		return nil
 	}
 	var role string
-	err := s.db.QueryRow(`SELECT role FROM sessions WHERE `+sameOwner+` AND id != ? AND status != ?
+	err := tx.QueryRow(`SELECT role FROM sessions WHERE `+sameOwner+` AND id != ? AND status != ?
 		ORDER BY last_seen DESC LIMIT 1`, pid, started, started, newID, StatusGone).Scan(&role)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("find superseded session: %w", err)
 	}
-	if _, err := s.db.Exec(`UPDATE sessions SET status = ?, role = ? WHERE claude_pid = ? AND id != ? AND status != ?`,
+	if _, err := tx.Exec(`UPDATE sessions SET status = ?, role = ? WHERE claude_pid = ? AND id != ? AND status != ?`,
 		StatusGone, RoleMember, pid, newID, StatusGone); err != nil {
 		return fmt.Errorf("retire superseded sessions: %w", err)
 	}
 	if role == RoleCoordinator {
-		if _, err := s.db.Exec(`UPDATE sessions SET role = ? WHERE id = ?`, RoleCoordinator, newID); err != nil {
+		if _, err := tx.Exec(`UPDATE sessions SET role = ? WHERE id = ?`, RoleCoordinator, newID); err != nil {
 			return fmt.Errorf("carry coordinator role: %w", err)
 		}
 	}
