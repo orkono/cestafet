@@ -1,7 +1,7 @@
 {
   "name": "cestafet",
   "displayName": "cestafet",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Sessions see each other per project; tell a coordinator session something and every other session of the project gets it. Requires the cestafet binary on PATH.",
   "author": {
     "name": "orkono"
