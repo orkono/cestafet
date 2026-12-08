@@ -14,23 +14,6 @@ Task breakdown: [plan.md](plan.md) · v0.2 design: [v0.2-design.md](v0.2-design.
 - Notices are no longer consumed by subagent tool calls.
 - `cestafet send <project> <text>` for sending a notice from the terminal.
 
-## Unreleased (next release)
-
-- Addressed notices stay addressed: a notice sent with `to` is never backfilled to sessions that
-  start later. Only broadcast info notices (24 h window) and active broadcast rules are.
-  **Upgrade note:** info notices stored by 0.3.x have no recorded audience and are no longer
-  backfilled. Active rules from 0.3.x still reach new sessions. The schema migration runs on the
-  first open and needs no action. Restart sessions that were open during the upgrade, so their
-  MCP servers run the new binary.
-- A new session is registered and backfilled in one transaction, so a reader never sees it
-  without its earlier notices.
-- `notify` refuses a standing rule (or `expires_in` / `guard`) with `to`: rules are project-wide.
-- `CESTAFET_DISABLED=1` (or `true`) keeps a helper session (e.g. a `claude -p` reviewer) out of
-  cestafet: no registration, no deliveries, no injected text; MCP tools say it is disabled.
-  Bash guards of active rules still apply to it.
-- `cestafet deliveries (--session <id> | --coordinator <project>) [--after <id>] [--limit <n>]
-  [--json]`: one session's notices, oldest first, read-only, for scripts.
-
 ## Open checks
 
 - 8 KB / 16 KB notice payloads (4 KB verified).
@@ -84,6 +67,26 @@ Task breakdown: [plan.md](plan.md) · v0.2 design: [v0.2-design.md](v0.2-design.
     Durable, owner-set consent (typed, prompt-verified, revocable) is an open spike question.
   - Watch for reply/wake ping-pong (single pending wake, rate limit) and for an `ack` reply shown
     both as a notice and in `notice_status`.
+
+## Done for v0.4.0
+
+- Addressed notices stay addressed: a notice sent with `to` is never backfilled to sessions that
+  start later. Only broadcast info notices (24 h window) and active broadcast rules are.
+  **Upgrade note:** info notices stored by 0.3.x have no recorded audience and are no longer
+  backfilled. Active rules from 0.3.x still reach new sessions. The schema migration runs on the
+  first open and needs no action. Restart sessions that were open during the upgrade, so their
+  MCP servers run the new binary.
+- A new session is registered and backfilled in one transaction, so a reader never sees it
+  without its earlier notices.
+- `notify` refuses a standing rule (or `expires_in` / `guard`) with `to`: rules are project-wide.
+- `CESTAFET_DISABLED=1` (or `true`) keeps a helper session (e.g. a `claude -p` reviewer) out of
+  cestafet: no registration, no deliveries, no injected text; MCP tools say it is disabled.
+  Bash guards of active rules still apply to it.
+- `cestafet deliveries (--session <id> | --coordinator <project>) [--after <id>] [--limit <n>]
+  [--json]`: one session's notices, oldest first, read-only, for scripts.
+- A session that joins while a broadcast is being sent always receives it: write transactions are
+  serialised, and recipients are chosen inside them. Concurrent first opens of an older database
+  migrate once.
 
 ## Done for v0.3.2
 

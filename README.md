@@ -218,7 +218,7 @@ An unknown session, or a project with no coordinator, exits with status 1 and a 
 
 ## Status
 
-v0.3.2. Claude Code only; macOS, Linux and Windows. Push delivery to idle sessions is planned next;
+v0.4.0. Claude Code only; macOS, Linux and Windows. Push delivery to idle sessions is planned next;
 see [docs/roadmap.md](docs/roadmap.md). Design notes: [docs/design.md](docs/design.md),
 [docs/v0.2-design.md](docs/v0.2-design.md).
 
