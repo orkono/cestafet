@@ -23,6 +23,9 @@ func runHook(args []string) error {
 	if len(args) != 1 {
 		return fmt.Errorf("usage: cestafet hook <%s>", "session-start|prompt|pre-tool|post-tool|session-end")
 	}
+	if core.Disabled() && args[0] != "pre-tool" {
+		return nil // opted out: only the guard hook runs (see hooks.Handle)
+	}
 	app, err := core.Open()
 	if err != nil {
 		logHookError(args[0], err)
@@ -55,6 +58,13 @@ func logHookError(event string, err error) {
 }
 
 func runMCP(ctx context.Context) error {
+	if core.Disabled() {
+		err := mcpserver.NewDisabled().Run(ctx, appVersion())
+		if err == io.EOF || ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
 	app, err := openForServer(ctx)
 	if err != nil {
 		return err

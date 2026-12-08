@@ -12,19 +12,18 @@ import (
 
 // guardReason checks a shell command (Bash or PowerShell) against the guard patterns of the
 // project's rules in force. It returns the reason to ask the user with, or ""
-// to let the command run. It never denies: the user decides.
-func guardReason(app *core.App, in Input) (string, error) {
+// to let the command run. It never denies: the user decides. A session that
+// opted out (disabled) is never registered, so its project is resolved from its
+// working directory: guards protect, they inject nothing.
+func guardReason(app *core.App, in Input, disabled bool) (string, error) {
 	if !shellTool(in.ToolName) || strings.TrimSpace(in.ToolInput.Command) == "" {
 		return "", nil
 	}
-	sess, err := app.Store.Get(in.SessionID)
-	if errors.Is(err, store.ErrNotFound) {
-		return "", nil // not registered yet; the guard is best effort
-	}
-	if err != nil {
+	project, err := guardProject(app, in, disabled)
+	if err != nil || project == "" {
 		return "", err
 	}
-	rules, err := app.Store.GuardedRules(sess.Project)
+	rules, err := app.Store.GuardedRules(project)
 	if err != nil {
 		return "", err
 	}
@@ -36,6 +35,26 @@ func guardReason(app *core.App, in Input) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// guardProject returns the project whose guards apply to the hook's session, or
+// "" when it is not known yet.
+func guardProject(app *core.App, in Input, disabled bool) (string, error) {
+	if disabled {
+		if in.Cwd == "" {
+			return "", nil
+		}
+		_, project, err := app.Locate(in.Cwd)
+		return project, err
+	}
+	sess, err := app.Store.Get(in.SessionID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil // not registered yet; the guard is best effort
+	}
+	if err != nil {
+		return "", err
+	}
+	return sess.Project, nil
 }
 
 // shellTool reports whether a tool runs shell commands: Bash, and PowerShell

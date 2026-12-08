@@ -68,7 +68,7 @@ func (s *Server) registerNoticeTools(srv *mcp.Server) {
 
 	type notifyIn struct {
 		Body           string   `json:"body" jsonschema:"the notice, written for the other sessions, at most 4096 bytes"`
-		To             []string `json:"to,omitempty" jsonschema:"session ids to address; omit to reach every other session of the project"`
+		To             []string `json:"to,omitempty" jsonschema:"session ids to address (news only); omit to reach every other session of the project. An addressed notice never reaches sessions that start later; a standing rule cannot be addressed"`
 		OnBehalfOfUser bool     `json:"on_behalf_of_user" jsonschema:"true only when the user asked in this turn to tell the other sessions; false for your own initiative"`
 		Standing       bool     `json:"standing,omitempty" jsonschema:"true for a rule that stays in force until lifted, e.g. 'no deploys to staging while testing', 'from now on ...'; false for one-off news"`
 		ExpiresIn      string   `json:"expires_in,omitempty" jsonschema:"standing rules only: end it automatically after this long, e.g. 2h or 1d (max 30d); omit to keep it until lifted"`
@@ -99,11 +99,7 @@ func (s *Server) registerNoticeTools(srv *mcp.Server) {
 				return nil, sentOut{}, err
 			}
 			if len(to) == 0 {
-				later := "sessions that start within 24h will still receive it"
-				if n.Kind == store.KindRule {
-					later = "sessions that start later receive it for as long as the rule is in force"
-				}
-				note = strings.TrimSpace(note + "; no other session is on this project right now — " + later)
+				note = strings.TrimSpace(note + "; " + noRecipientNote(n))
 			}
 			return nil, sentOut{NoticeID: id, Origin: n.Origin, Recipients: to, Note: strings.TrimPrefix(note, "; ")}, nil
 		})
@@ -180,6 +176,18 @@ func (s *Server) registerNoticeTools(srv *mcp.Server) {
 			}
 			return nil, statusOut{Deliveries: d}, nil
 		})
+}
+
+// noRecipientNote explains what happens to a notice that reached no session now.
+func noRecipientNote(n store.NewNotice) string {
+	switch {
+	case len(n.To) > 0:
+		return "none of the addressed sessions could receive it (a session never gets its own notice back)"
+	case n.Kind == store.KindRule:
+		return "no other session is on this project right now — sessions that start later receive it for as long as the rule is in force"
+	default:
+		return "no other session is on this project right now — sessions that start within 24h will still receive it"
+	}
 }
 
 // recentPrompt returns the id of the session's last user prompt if it is recent.

@@ -87,31 +87,59 @@ var migrations = []string{
 	// Windows support: the owning claude process's creation time (unix ms, 0 = unknown), so a
 	// reused pid is not taken for the same process.
 	`ALTER TABLE sessions ADD COLUMN claude_started INTEGER NOT NULL DEFAULT 0;`,
+	// v0.4: who a notice was sent to: 'all' (the project) or 'to' (named sessions); NULL for
+	// info notices sent before this step, whose audience is unknown and which are never
+	// backfilled. Rules were always project-wide (orientation, guards, lifts), so they get 'all'.
+	`ALTER TABLE notices ADD COLUMN audience TEXT;
+	UPDATE notices SET audience = 'all' WHERE kind = 'rule';`,
 }
 
+// migrate applies the pending steps one transaction at a time. Each step reads
+// the version again under the write lock (transactions are immediate), so when
+// several processes open an older database at once, a step one of them has just
+// applied is skipped by the others instead of failing. An up-to-date database,
+// the usual case, is recognised by a plain read without waiting for the write
+// lock, so a hook is never held up behind another writer.
 func migrate(db *sql.DB) error {
 	var version int
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return fmt.Errorf("read schema version: %w", err)
 	}
-	for v := version; v < len(migrations); v++ {
-		tx, err := db.Begin()
-		if err != nil {
-			return fmt.Errorf("migrate to %d: %w", v+1, err)
-		}
-		if _, err := tx.Exec(migrations[v]); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("migrate to %d: %w", v+1, err)
-		}
-		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, v+1)); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("migrate to %d: %w", v+1, err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("migrate to %d: %w", v+1, err)
+	if version >= len(migrations) {
+		return nil
+	}
+	for {
+		done, err := migrateStep(db)
+		if err != nil || done {
+			return err
 		}
 	}
-	return nil
+}
+
+// migrateStep applies the next pending step; done is true when none is left.
+func migrateStep(db *sql.DB) (done bool, err error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return false, fmt.Errorf("migrate: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var v int
+	if err := tx.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return false, fmt.Errorf("read schema version: %w", err)
+	}
+	if v >= len(migrations) {
+		return true, nil
+	}
+	if _, err := tx.Exec(migrations[v]); err != nil {
+		return false, fmt.Errorf("migrate to %d: %w", v+1, err)
+	}
+	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, v+1)); err != nil {
+		return false, fmt.Errorf("migrate to %d: %w", v+1, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("migrate to %d: %w", v+1, err)
+	}
+	return false, nil
 }
 
 // DefaultPath returns the database location: $CESTAFET_DB, else
@@ -179,7 +207,11 @@ func fileURI(path string) (string, error) {
 		p = "/" + p // C:/Users/... → /C:/Users/...
 	}
 	u := url.URL{Scheme: "file", Path: p,
-		RawQuery: "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"}
+		// _txlock=immediate: every transaction writes, so it takes the write lock at
+		// BEGIN. Concurrent writers queue on busy_timeout instead of failing on a
+		// stale snapshot, and a transaction's reads (Send's recipients, a new
+		// session's backfill) cannot be outdated by a commit in between.
+		RawQuery: "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_txlock=immediate"}
 	return u.String(), nil
 }
 

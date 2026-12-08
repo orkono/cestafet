@@ -155,6 +155,29 @@ The first time Claude uses a cestafet tool it asks for permission; allow it, or 
 Receiving sessions treat a notice as information: a user-origin notice (your own words, relayed)
 is respected in their next steps; an agent-origin notice is weighed, never blindly obeyed.
 
+**Who gets a notice.** A broadcast reaches every other session of the project, and sessions that
+start within 24 hours still receive it. A notice addressed to named sessions (`to`) reaches only
+those sessions, never one that starts later. A standing rule is always project-wide, so it cannot
+be addressed.
+
+## Keeping a helper session out
+
+Short-lived helpers, such as a read-only reviewer started with `claude -p`, can stay out of
+cestafet. Start them with `CESTAFET_DISABLED=1`:
+
+```bash
+CESTAFET_DISABLED=1 claude -p "review this diff"
+```
+
+Such a session is not registered, receives no notices, and nothing is added to its context. Its
+cestafet tools only answer that cestafet is disabled for it. Guards still apply: before it runs a
+Bash command that an active rule's guard covers, Claude Code asks first. Guards protect and add
+no text.
+
+Only `1` or `true` disables cestafet; any other value, or none, leaves it on. A launcher that has
+the variable set and starts a child that must stay in cestafet clears it for that child:
+`env -u CESTAFET_DISABLED claude …` or `CESTAFET_DISABLED=0 claude …`.
+
 ## Debug CLI
 
 ```
@@ -162,7 +185,36 @@ cestafet sessions [project]   live sessions of a project
 cestafet notices [project]    recent notices of a project
 cestafet send <project> <text>  send a notice from the terminal (origin=agent)
 cestafet doctor               binary and plugin versions, PATH, identity of this directory
+cestafet deliveries (--session <id> | --coordinator <project>) [--after <id>] [--limit <n>] [--json]
+                              one session's notices, oldest first, for scripts (read-only)
 ```
+
+`cestafet deliveries` lets a script turn the notices sent to a session (for example the
+coordinator) into a work queue. It lists delivered, pending and acknowledged notices in ascending
+id and changes no delivery or ack state. `--limit` defaults to 100 (at most 1000). With `--json`
+it prints:
+
+```json
+{
+  "session": "sess-1", "project": "github.com/org/app", "next_after": 42,
+  "deliveries": [
+    { "id": 42, "created_at": "2026-12-08T10:00:00Z",
+      "from_session": "sess-2", "from_profile": "claude", "from_role": "member",
+      "origin": "agent", "kind": "info", "body": "…",
+      "delivered_at": "2026-12-08T10:00:05Z" }
+  ]
+}
+```
+
+`user_request`, `lifts`, `expires_at`, `delivered_at` and `acked_at` appear only when set. Pass
+`next_after` as `--after` on the next read of the same session.
+
+`--coordinator` resolves the project's current coordinator, whose session id changes after
+`/clear` or a restart. A cursor belongs to one session id. When `session` in the output differs
+from the previous read, read the new session again without `--after` and skip the notice ids
+already handled: a new session starts with earlier broadcasts and active rules, whose ids can be
+below the old cursor. Notices addressed to the old id are listed only under `--session <old id>`.
+An unknown session, or a project with no coordinator, exits with status 1 and a message.
 
 ## Status
 

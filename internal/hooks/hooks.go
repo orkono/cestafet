@@ -63,9 +63,13 @@ func Handle(app *core.App, event string, in io.Reader, out io.Writer, claude ide
 	if input.SessionID == "" {
 		return fmt.Errorf("hook payload has no session_id")
 	}
+	disabled := core.Disabled()
+	if disabled && name != "PreToolUse" {
+		return nil // opted out: no registration, no deliveries, no injected text
+	}
 
 	if name == "PreToolUse" {
-		reason, err := guardReason(app, input)
+		reason, err := guardReason(app, input, disabled)
 		if err != nil || reason == "" {
 			return err
 		}

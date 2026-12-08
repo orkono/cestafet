@@ -64,7 +64,7 @@ func guardField(kind string, patterns []string) (string, error) {
 // newest first. It is called before every Bash command, so it stays one
 // indexed query.
 func (s *Store) GuardedRules(project string) ([]Notice, error) {
-	rows, err := s.db.Query(`SELECT `+noticeBase+`, 0
+	rows, err := s.db.Query(`SELECT `+noticeBase+`, 0, 0
 		FROM notices n LEFT JOIN prompts p ON p.id = n.prompt_id
 		WHERE n.project = ? AND n.kind = 'rule' AND n.guards != '' AND `+activeRule+` ORDER BY n.id DESC`,
 		project, s.unix())
@@ -76,7 +76,7 @@ func (s *Store) GuardedRules(project string) ([]Notice, error) {
 
 // ActiveRules lists the rules of a project still in force, newest first.
 func (s *Store) ActiveRules(project string) ([]Notice, error) {
-	rows, err := s.db.Query(`SELECT `+noticeBase+`, 0
+	rows, err := s.db.Query(`SELECT `+noticeBase+`, 0, 0
 		FROM notices n LEFT JOIN prompts p ON p.id = n.prompt_id
 		WHERE n.project = ? AND n.kind = 'rule' AND `+activeRule+` ORDER BY n.id DESC`,
 		project, s.unix())

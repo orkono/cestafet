@@ -24,6 +24,8 @@ Usage:
                            list live sessions (default: this directory's project)
   cestafet notices [<project>]
                            list recent notices of a project
+  cestafet deliveries (--session <id> | --coordinator <project>) [--after <id>] [--limit <n>] [--json]
+                           list one session's notices oldest first, for scripts (read-only)
   cestafet send <project> <text | ->
                            send a notice from the terminal (origin=agent)
   cestafet diag [cli|hook|mcp]
@@ -67,6 +69,8 @@ func run(ctx context.Context, args []string) error {
 		return runSessions(rest)
 	case "notices":
 		return runNotices(rest)
+	case "deliveries":
+		return runDeliveries(rest)
 	case "send":
 		return runSend(rest)
 	case "diag":
