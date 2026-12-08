@@ -14,6 +14,13 @@ const (
 	OriginAgent = "agent" // a session's own initiative
 )
 
+// Notice audiences, stored with each notice so a later session can tell a
+// broadcast from a notice addressed to named sessions.
+const (
+	AudienceAll       = "all" // every other session of the project
+	AudienceAddressed = "to"  // only the sessions named in NewNotice.To
+)
+
 // MaxBodyBytes caps a notice body.
 const MaxBodyBytes = 4096
 
@@ -73,6 +80,14 @@ func (s *Store) Send(n NewNotice) (int64, []string, error) {
 	if err != nil {
 		return 0, nil, err
 	}
+	audience := AudienceAll
+	if len(n.To) > 0 {
+		if kind == KindRule {
+			return 0, nil, errors.New("a standing rule applies to the whole project (its guards and lift " +
+				"reach every session); send it without recipients, or send addressed news instead")
+		}
+		audience = AudienceAddressed
+	}
 	recipients, err := s.recipients(n)
 	if err != nil {
 		return 0, nil, err
@@ -92,9 +107,9 @@ func (s *Store) Send(n NewNotice) (int64, []string, error) {
 		lifts = n.lifts
 	}
 	res, err := tx.Exec(`INSERT INTO notices (project, from_session, from_profile, from_role, origin, prompt_id, body,
-		created_at, kind, expires_at, lifts, guards) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		created_at, kind, expires_at, lifts, guards, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		n.From.Project, n.From.ID, n.From.Profile, n.From.Role, n.Origin, promptID, body, s.unix(),
-		kind, expiresAt, lifts, guards)
+		kind, expiresAt, lifts, guards, audience)
 	if err != nil {
 		return 0, nil, fmt.Errorf("insert notice: %w", err)
 	}
@@ -147,14 +162,16 @@ const ownSessions = `SELECT ? UNION SELECT o.id FROM sessions o JOIN sessions me
 	WHERE me.claude_pid > 0 AND o.claude_pid = me.claude_pid
 	AND (o.claude_started = me.claude_started OR o.claude_started = 0 OR me.claude_started = 0) AND o.id != ?`
 
-// Backfill gives a newly registered session the project's recent notices that
-// it would otherwise have missed, and every active rule regardless of age.
-// Lift notices are skipped: a session that never saw a rule needs no news of
-// its end.
+// Backfill gives a newly registered session the project's recent broadcast
+// notices that it would otherwise have missed, and every active rule regardless
+// of age. A notice addressed to named sessions never reaches anyone else, and an
+// info notice whose audience is unknown (sent before audiences were stored) is
+// skipped. Lift notices are skipped too: a session that never saw a rule needs
+// no news of its end.
 func (s *Store) Backfill(sessionID, project string) error {
 	now := s.unix()
 	_, err := s.db.Exec(`INSERT OR IGNORE INTO deliveries (notice_id, to_session)
-		SELECT id, ? FROM notices n WHERE project = ? AND from_session NOT IN (`+ownSessions+`)
+		SELECT id, ? FROM notices n WHERE project = ? AND audience = 'all' AND from_session NOT IN (`+ownSessions+`)
 		AND ((kind = 'info' AND lifts IS NULL AND created_at >= ?) OR (kind = 'rule' AND `+activeRule+`))`,
 		sessionID, project, sessionID, sessionID, sessionID, now-int64(BackfillWindow.Seconds()), now)
 	if err != nil {

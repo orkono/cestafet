@@ -87,6 +87,11 @@ var migrations = []string{
 	// Windows support: the owning claude process's creation time (unix ms, 0 = unknown), so a
 	// reused pid is not taken for the same process.
 	`ALTER TABLE sessions ADD COLUMN claude_started INTEGER NOT NULL DEFAULT 0;`,
+	// v0.4: who a notice was sent to: 'all' (the project) or 'to' (named sessions); NULL for
+	// info notices sent before this step, whose audience is unknown and which are never
+	// backfilled. Rules were always project-wide (orientation, guards, lifts), so they get 'all'.
+	`ALTER TABLE notices ADD COLUMN audience TEXT;
+	UPDATE notices SET audience = 'all' WHERE kind = 'rule';`,
 }
 
 func migrate(db *sql.DB) error {
