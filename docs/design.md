@@ -39,7 +39,8 @@ Claude / Codex / ChatGPT; "estafet" is the relay baton.
 
 - One Go binary, `cestafet`: `cestafet mcp` (MCP stdio server),
   `cestafet hook <event>` (hook handler), plus a thin debug CLI
-  (`cestafet sessions`, `cestafet notices`, `cestafet doctor`).
+  (`cestafet sessions`, `cestafet notices`, `cestafet doctor`) and
+  `cestafet deliveries`, a read-only JSON listing of one session's notices for scripts.
 - Shipped as a **Claude Code plugin** bundling the MCP server config, hooks and
   a skill. The binary is installed via Homebrew / GitHub Releases / `go install`.
 - Pure-Go SQLite (`modernc.org/sqlite`), no CGO; cross-compiled with
@@ -156,7 +157,7 @@ a slash command.
 | `project(name?, location?, force?)` | show the current project, or add this session's location to project `name`; changes need the `location` from `whoami` and are refused while other sessions would change project, unless forced on the user's word |
 | `leave_project(location, force?)` | remove this location's mapping (same confirmation and refusal); it falls back to automatic resolution |
 | `coordinate()` | become coordinator of the project; announces to all members |
-| `notify(body, to?)` | send a notice to every other session in the project (or to listed session ids) |
+| `notify(body, to?)` | send a notice to every other session in the project (or to listed session ids; news only, a standing rule cannot be addressed) |
 | `notices(unread_only?)` | notices received by this session |
 | `ack(notice_id, reply?)` | acknowledge a notice, optionally with a short reply |
 | `notice_status(notice_id)` | delivery/ack state per recipient |
@@ -189,6 +190,49 @@ Testing started. Do not deploy to staging.
 A notice is marked delivered once injected; the session acknowledges with
 `ack` (the skill asks it to). Hook overhead budget: < 20 ms per call.
 
+### Audience and backfill
+
+Each notice stores its audience: `all` (a broadcast to every other session of
+the project) or `to` (only the session ids named in `notify`). A session that
+registers later is *backfilled*: it receives the broadcast info notices of the
+last 24 hours and every active broadcast rule, whatever its age. An addressed
+notice never reaches a session it did not name. Info notices stored before the
+audience column existed (0.3.x and earlier) have an unknown audience and are
+not backfilled. Rules from then keep reaching new sessions, because rules were
+always project-wide.
+
+A standing rule cannot be addressed: `notify` refuses `to` together with
+`standing`, `expires_in` or `guard`. A rule's guards, its listing at session
+start and its lift all apply to the whole project, so an addressed rule would
+be half private and half public.
+
+### Opting a session out
+
+A session whose Claude Code process runs with `CESTAFET_DISABLED=1` (or
+`true`, any case) stays out of cestafet. This is for short-lived helpers such
+as a read-only reviewer started with `claude -p`. Running with `-p` is not the
+test, because worker sessions use `-p` too and must keep cestafet. Every entry
+point checks the flag before registering. The `SessionStart`,
+`UserPromptSubmit`, `PostToolUse` and `SessionEnd` hooks return nothing and
+open no database. The MCP server serves the same tools, and each answers that
+cestafet is disabled for the session. No session row is written, so nothing is
+backfilled or delivered.
+
+The `PreToolUse` guard still runs. It resolves the project from the hook's
+`cwd` and asks before a command an active rule's guard covers: guards protect
+and inject nothing. Any other value of the variable leaves cestafet enabled;
+a launcher clears it for a child with `env -u CESTAFET_DISABLED` or
+`CESTAFET_DISABLED=0`.
+
+### Reading deliveries from a script
+
+`cestafet deliveries (--session <id> | --coordinator <project>) [--after <id>]
+[--limit <n>] [--json]` lists one session's deliveries in ascending notice id:
+delivered, pending and acknowledged. It changes no delivery or ack state.
+`next_after` in the output is the cursor for the next read. `--coordinator`
+resolves the project's current coordinator, whose id changes on `/clear` or a
+restart.
+
 To verify during implementation: exact `additionalContext` support for each
 hook event in the current Claude Code release, and the optional MCP channel
 push for idle sessions (post-MVP).
@@ -215,7 +259,9 @@ push for idle sessions (post-MVP).
 sessions(id PK, profile, project, cwd, branch, summary, role,
          status, started_at, last_seen)
 prompts (id PK, session_id, text, at)              -- provenance, 7-day TTL
-notices (id PK, project, from_session, origin, prompt_id, body, created_at)
+notices (id PK, project, from_session, origin, prompt_id, body, created_at,
+         kind, expires_at, lifted_at, lifted_by, lifts, guards,
+         audience)                                 -- 'all' | 'to' | NULL (legacy info)
 deliveries(notice_id, to_session, delivered_at, acked_at, reply,
            PRIMARY KEY(notice_id, to_session))
 ```

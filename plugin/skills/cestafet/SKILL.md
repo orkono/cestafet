@@ -30,7 +30,10 @@ bildir: ...", "let everyone know the API contract changed".
      command: e.g. `*deploy* staging*`, `git push * main`, `*kubectl* -n staging *`. Keep them
      narrow (they are checked before every Bash command of every session in the project), at
      most 5, and only for commands the user's words clearly cover. Never guard broad words.
-4. Report how many sessions it reached. Later, `notice_status` shows who acknowledged and replies.
+4. To reach only some sessions, pass their ids in `to` (from `sessions`). An addressed notice
+   reaches only those sessions, never one that starts later. Rules are always project-wide:
+   never combine `to` with `standing`, `expires_in` or `guard`.
+5. Report how many sessions it reached. Later, `notice_status` shows who acknowledged and replies.
 
 ## The user says a rule no longer applies
 
