@@ -39,6 +39,7 @@ type Notice struct {
 	Body        string    `json:"body"`
 	CreatedAt   time.Time `json:"created_at"`
 	AckedAt     time.Time `json:"acked_at,omitzero"`
+	DeliveredAt time.Time `json:"delivered_at,omitzero"` // set for a notice read from a session's deliveries
 	Kind        string    `json:"kind"`
 	ExpiresAt   time.Time `json:"expires_at,omitzero"`
 	LiftedAt    time.Time `json:"lifted_at,omitzero"`
@@ -185,24 +186,25 @@ const noticeBase = `n.id, n.project, n.from_session, n.from_profile, n.from_role
 	COALESCE(p.text, ''), n.body, n.created_at, n.kind, COALESCE(n.expires_at, 0),
 	COALESCE(n.lifted_at, 0), COALESCE(n.lifts, 0), n.guards`
 
-// noticeCols adds the delivery's ack time (alias d).
-const noticeCols = noticeBase + `, COALESCE(d.acked_at, 0)`
+// noticeCols adds the delivery's ack and delivery times (alias d).
+const noticeCols = noticeBase + `, COALESCE(d.acked_at, 0), COALESCE(d.delivered_at, 0)`
 
 func scanNotices(rows *sql.Rows) ([]Notice, error) {
 	defer rows.Close()
 	var out []Notice
 	for rows.Next() {
 		var n Notice
-		var created, expires, lifted, acked int64
+		var created, expires, lifted, acked, delivered int64
 		var guards string
 		if err := rows.Scan(&n.ID, &n.Project, &n.FromSession, &n.FromProfile, &n.FromRole, &n.Origin,
-			&n.PromptText, &n.Body, &created, &n.Kind, &expires, &lifted, &n.Lifts, &guards, &acked); err != nil {
+			&n.PromptText, &n.Body, &created, &n.Kind, &expires, &lifted, &n.Lifts, &guards, &acked, &delivered); err != nil {
 			return nil, fmt.Errorf("scan notice: %w", err)
 		}
 		n.CreatedAt = time.Unix(created, 0)
 		n.ExpiresAt = unixOrZero(expires)
 		n.LiftedAt = unixOrZero(lifted)
 		n.AckedAt = unixOrZero(acked)
+		n.DeliveredAt = unixOrZero(delivered)
 		if guards != "" {
 			n.Guards = strings.Split(guards, "\n")
 		}
@@ -284,6 +286,33 @@ func (s *Store) Received(sessionID string, unackedOnly bool, limit int) ([]Notic
 	return scanNotices(rows)
 }
 
+// MaxDeliveriesLimit caps one Deliveries read.
+const MaxDeliveriesLimit = 1000
+
+// Deliveries lists the notices delivered, pending or acknowledged for a
+// session with an id above after, oldest first, at most limit of them. It is a
+// read for scripts that turn a session's notices into a work queue: it changes
+// neither delivery nor ack state. An unknown session is ErrNotFound.
+func (s *Store) Deliveries(sessionID string, after int64, limit int) ([]Notice, error) {
+	if limit <= 0 || limit > MaxDeliveriesLimit {
+		return nil, fmt.Errorf("limit must be between 1 and %d", MaxDeliveriesLimit)
+	}
+	if after < 0 {
+		return nil, errors.New("after must not be negative")
+	}
+	if _, err := s.Get(sessionID); err != nil {
+		return nil, fmt.Errorf("session %q: %w", sessionID, err)
+	}
+	rows, err := s.db.Query(`SELECT `+noticeCols+` FROM deliveries d
+		JOIN notices n ON n.id = d.notice_id
+		LEFT JOIN prompts p ON p.id = n.prompt_id
+		WHERE d.to_session = ? AND n.id > ? ORDER BY n.id LIMIT ?`, sessionID, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("deliveries: %w", err)
+	}
+	return scanNotices(rows)
+}
+
 // Ack acknowledges a notice, with an optional short reply.
 func (s *Store) Ack(noticeID int64, sessionID, reply string) error {
 	res, err := s.db.Exec(`UPDATE deliveries SET acked_at = ?, reply = ?,
@@ -338,7 +367,7 @@ func (s *Store) Status(noticeID int64) ([]Delivery, error) {
 
 // ProjectNotices lists a project's most recent notices, newest first.
 func (s *Store) ProjectNotices(project string, limit int) ([]Notice, error) {
-	rows, err := s.db.Query(`SELECT `+noticeBase+`, 0
+	rows, err := s.db.Query(`SELECT `+noticeBase+`, 0, 0
 		FROM notices n LEFT JOIN prompts p ON p.id = n.prompt_id
 		WHERE n.project = ? ORDER BY n.id DESC LIMIT ?`, project, limit)
 	if err != nil {
