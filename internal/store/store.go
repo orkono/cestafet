@@ -184,7 +184,11 @@ func fileURI(path string) (string, error) {
 		p = "/" + p // C:/Users/... → /C:/Users/...
 	}
 	u := url.URL{Scheme: "file", Path: p,
-		RawQuery: "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"}
+		// _txlock=immediate: every transaction writes, so it takes the write lock at
+		// BEGIN. Concurrent writers queue on busy_timeout instead of failing on a
+		// stale snapshot, and a transaction's reads (Send's recipients, a new
+		// session's backfill) cannot be outdated by a commit in between.
+		RawQuery: "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_txlock=immediate"}
 	return u.String(), nil
 }
 

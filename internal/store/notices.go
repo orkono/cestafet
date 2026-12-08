@@ -89,16 +89,17 @@ func (s *Store) Send(n NewNotice) (int64, []string, error) {
 		}
 		audience = AudienceAddressed
 	}
-	recipients, err := s.recipients(n)
-	if err != nil {
-		return 0, nil, err
-	}
-
+	// Recipients are chosen inside the write transaction: a session registering
+	// at the same moment is either a recipient here or backfilled with this notice.
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, nil, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	recipients, err := s.recipients(tx, n)
+	if err != nil {
+		return 0, nil, err
+	}
 	var promptID any
 	if n.PromptID > 0 {
 		promptID = n.PromptID
@@ -126,11 +127,11 @@ func (s *Store) Send(n NewNotice) (int64, []string, error) {
 	return id, recipients, tx.Commit()
 }
 
-func (s *Store) recipients(n NewNotice) ([]string, error) {
+func (s *Store) recipients(q querier, n NewNotice) ([]string, error) {
 	if len(n.To) > 0 {
 		var out []string
 		for _, id := range n.To {
-			sess, err := s.Get(id)
+			sess, err := s.get(q, id)
 			if err != nil {
 				return nil, fmt.Errorf("recipient %s: %w", id, err)
 			}
@@ -143,7 +144,7 @@ func (s *Store) recipients(n NewNotice) ([]string, error) {
 		}
 		return out, nil
 	}
-	all, err := s.List(n.From.Project)
+	all, err := s.list(q, n.From.Project)
 	if err != nil {
 		return nil, err
 	}

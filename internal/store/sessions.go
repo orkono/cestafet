@@ -181,8 +181,16 @@ func (s *Store) End(id string) error {
 }
 
 // Get returns one session.
-func (s *Store) Get(id string) (Session, error) {
-	row := s.db.QueryRow(`SELECT `+sessionCols+` FROM sessions WHERE id = ?`, id)
+func (s *Store) Get(id string) (Session, error) { return s.get(s.db, id) }
+
+// querier is a *sql.DB or a *sql.Tx.
+type querier interface {
+	QueryRow(query string, args ...any) *sql.Row
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+func (s *Store) get(q querier, id string) (Session, error) {
+	row := q.QueryRow(`SELECT `+sessionCols+` FROM sessions WHERE id = ?`, id)
 	sess, err := scanSession(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound
@@ -213,8 +221,10 @@ func (s *Store) ByOwner(pid int, started int64) (Session, error) {
 func (s *Store) ByClaudePID(pid int) (Session, error) { return s.ByOwner(pid, 0) }
 
 // List returns the non-gone sessions of a project, coordinator first.
-func (s *Store) List(project string) ([]Session, error) {
-	rows, err := s.db.Query(`SELECT `+sessionCols+` FROM sessions
+func (s *Store) List(project string) ([]Session, error) { return s.list(s.db, project) }
+
+func (s *Store) list(q querier, project string) ([]Session, error) {
+	rows, err := q.Query(`SELECT `+sessionCols+` FROM sessions
 		WHERE project = ? AND status != ?
 		ORDER BY role = 'coordinator' DESC, last_seen DESC`, project, StatusGone)
 	if err != nil {
