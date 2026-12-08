@@ -20,8 +20,9 @@ const userPromptWindow = 30 * time.Minute
 
 // Server serves the tools of one session.
 type Server struct {
-	app    *core.App
-	claude identity.Proc
+	app      *core.App
+	claude   identity.Proc
+	disabled bool // the session opted out (core.DisabledEnv); app is nil
 }
 
 // New creates a server for the session owned by the given Claude Code process.
@@ -29,10 +30,18 @@ func New(app *core.App, claude identity.Proc) *Server {
 	return &Server{app: app, claude: claude}
 }
 
+// NewDisabled creates the server of a session that opted out of cestafet. It
+// offers the same tools, so the plugin's configuration stays valid, and every
+// one of them answers core.DisabledMessage without opening the database.
+func NewDisabled() *Server { return &Server{disabled: true} }
+
 // self finds this server's session. It is resolved on every call because the
 // MCP server may start before the SessionStart hook has registered the session,
 // and /clear can give the same claude process a new session id.
 func (s *Server) self() (store.Session, error) {
+	if s.disabled {
+		return store.Session{}, errors.New(core.DisabledMessage)
+	}
 	if s.claude.PID == 0 {
 		return store.Session{}, errors.New("cestafet could not find the claude process that started this MCP server")
 	}
